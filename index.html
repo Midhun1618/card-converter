@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Printable Card PDF Converter — NORKA & RC</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">CardPrint<span>PDF</span></div>
+      <button id="backBtn" class="btn btn-ghost hidden" type="button">← All Converters</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- LANDING VIEW: Strictly 2 options (NORKA & RC) -->
+    <section id="landingView" class="landing">
+      <div class="hero">
+        <h1>Convert Raw PDFs to Printable Format</h1>
+        <p>Select a card converter below to format your downloaded PDF for clean printing.</p>
+      </div>
+
+      <!-- Registry drives cards; only NORKA and RC are enabled now -->
+      <div id="converterGrid" class="converter-grid"></div>
+    </section>
+
+    <!-- CONVERTER WORKSPACE VIEW -->
+    <section id="workspaceView" class="workspace hidden">
+      <div class="workspace-header">
+        <div>
+          <span id="activeBadge" class="badge">CARD</span>
+          <h2 id="activeTitle">Converter</h2>
+          <p id="activeDesc" class="muted"></p>
+        </div>
+      </div>
+
+      <div class="dropzone" id="dropzone">
+        <input type="file" id="pdfInput" accept="application/pdf" hidden />
+        <p class="dropzone-title">Drop your raw downloaded PDF here, or <button type="button" id="browseBtn" class="link-btn">browse files</button></p>
+        <p class="muted small">Processed locally in your browser (PDF only)</p>
+        <p id="fileNameLabel" class="file-name"></p>
+      </div>
+
+      <div class="actions">
+        <button id="convertBtn" class="btn btn-primary" type="button" disabled>Generate Printable PDF</button>
+        <a id="downloadLink" class="btn btn-secondary hidden" download="printable-card.pdf">Download Printable PDF</a>
+      </div>
+
+      <div id="statusBox" class="status hidden"></div>
+
+      <div class="preview-panel">
+        <h3>Extracted Fields Preview (Editable Before Export)</h3>
+        <div id="fieldsEditor" class="fields-grid">
+          <p class="muted">Upload a PDF to extract and review fields.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
