@@ -2,148 +2,73 @@ pdfjsLib.GlobalWorkerOptions.workerSrc =
   "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 
 /**
- * Extensible converter registry.
- * Keep `enabledOnLanding: true` ONLY for NORKA and RC right now.
- * To add more cards later, append a new entry and set `enabledOnLanding: true`.
+ * Visual crop layout definitions.
+ * Coordinates are normalized (0..1) relative to page width & height:
+ *   { page: 1, x: 0.05, y: 0.05, w: 0.9, h: 0.4 }
+ * Adjust these ratios while viewing the live cropped canvas preview to match
+ * your exact NORKA and RC templates.
  */
 const CONVERTERS = {
   norka: {
     id: "norka",
     badge: "ID Card",
     title: "NORKA",
-    description: "NORKA Returnee ID Card raw PDF to single-page printable layout.",
+    description: "Visually crops NORKA card regions and arranges them onto a printable sheet.",
     outputFileName: "OUTPUT_NORKA.pdf",
     enabledOnLanding: true,
-    fields: [
-      { key: "idCardNo", label: "ID Card No", pattern: /(?:ID CARD NO|Returnee ID Card No)[:\s]*([A-Z0-9]+)/i },
-      { key: "name", label: "Cardholder Name", pattern: /(?:ALAVIKUTTY KADAMBOT|[A-Z]{3,}(?:\s+[A-Z]{2,}){1,3})/ },
-      { key: "dob", label: "DOB", pattern: /DOB[:\s]*(\d{2}-\d{2}-\d{4})/i },
-      { key: "country", label: "Country of Return", pattern: /Country of Return[:\s]*([A-Za-z\s]+?)(?=\s+Validity|\s+ID CARD|$)/i },
-      { key: "validity", label: "Validity", pattern: /Validity[:\s]*(From\s+\d{2}-\d{2}-\d{4}\s+To\s+\d{2}-\d{2}-\d{4})/i },
-      { key: "phone", label: "Phone", pattern: /Phone[:\s]*(\+?\d[\d\s-]{7,})/i },
-      { key: "address", label: "Address in Keralam", pattern: /Address in Keralam\s*:?\s*([\s\S]+?)(?=\s*Phone:|\s*Signature of Card Holder)/i }
-    ],
-    buildPdf: async (data, { PDFDocument, StandardFonts, rgb }) => {
-      const doc = await PDFDocument.create();
-      const page = doc.addPage([595.28, 841.89]); // A4 portrait
-      const font = await doc.embedFont(StandardFonts.Helvetica);
-      const bold = await doc.embedFont(StandardFonts.HelveticaBold);
-
-      let y = 790;
-      const drawLine = (text, opts = {}) => {
-        page.drawText(String(text || ""), {
-          x: opts.x ?? 48,
-          y,
-          size: opts.size ?? 11,
-          font: opts.bold ? bold : font,
-          color: opts.color ?? rgb(0.08, 0.1, 0.14)
-        });
-        if (opts.step) y -= opts.step;
-      };
-
-      drawLine("NORKA RETURNEE ID CARD — PRINTABLE SHEET", { size: 15, bold: true, step: 22 });
-      drawLine("Govt of Keralam (Dept of NORKA) | Norka Roots", { size: 10, color: rgb(0.35, 0.35, 0.35), step: 28 });
-
-      const rows = [
-        ["ID Card No", data.idCardNo],
-        ["Name", data.name],
-        ["DOB", data.dob],
-        ["Country of Return", data.country],
-        ["Validity", data.validity],
-        ["Phone", data.phone],
-        ["Address in Keralam", (data.address || "").replace(/\s+/g, " ").trim()]
-      ];
-
-      for (const [k, v] of rows) {
-        drawLine(`${k}: ${v || "-"}`, { size: 11, step: 20 });
+    regions: [
+      {
+        id: "front_card",
+        label: "Front Card / ID Section",
+        page: 1,
+        x: 0.04,
+        y: 0.04,
+        w: 0.92,
+        h: 0.44,
+        dest: { x: 42, y: 445, w: 511, h: 350 }
+      },
+      {
+        id: "back_details",
+        label: "Back Card / Address & QR Section",
+        page: 1,
+        x: 0.04,
+        y: 0.50,
+        w: 0.92,
+        h: 0.46,
+        dest: { x: 42, y: 55, w: 511, h: 365 }
       }
-
-      y -= 14;
-      drawLine("This card is valid for three years from the date of issue. This card is not transferable.", {
-        size: 9.5,
-        step: 16
-      });
-      drawLine("Norka Global Contact Centre: +91 1800-425-3939 | +91 8802 012345", { size: 9.5, step: 16 });
-      drawLine("H.O: Norka Roots, Norka Centre, Thycaud, Thiruvananthapuram, Keralam - 695014", {
-        size: 9.5,
-        step: 16
-      });
-
-      return doc.save();
-    }
+    ]
   },
 
   rc: {
     id: "rc",
     badge: "Vehicle RC",
     title: "RC",
-    description: "Vehicle Registration Certificate & Form 23A raw PDF to printable sheet.",
+    description: "Visually crops RC & Form 23A sections and arranges them onto one printable page.",
     outputFileName: "OUTPUT_RC.pdf",
     enabledOnLanding: true,
-    fields: [
-      { key: "regnNo", label: "Registration No", pattern: /Regn(?:\.)?\s*(?:No|Number)[:\s]*([A-Z0-9]+)/i },
-      { key: "ownerName", label: "Owner Name", pattern: /Owner Name\s+([A-Z\s]+?)(?=\s+Son\/Wife\/Daughter|\s+Ownership)/i },
-      { key: "swdOf", label: "Son/Wife/Daughter of", pattern: /\(In case of Individual Owner\)\s+([A-Z\s]+?)(?=\s+Ownership)/i },
-      { key: "dateOfRegn", label: "Date of Regn.", pattern: /Date of Regn\.\s+(\d{2}-[A-Za-z]{3}-\d{4})/i },
-      { key: "regnValidity", label: "Regn. Validity", pattern: /Regn\.\s*Validity[^\d]*(\d{2}-[A-Za-z]{3}-\d{4})/i },
-      { key: "chassisNo", label: "Chassis No", pattern: /Chassis No\s+([A-Z0-9]+)/i },
-      { key: "engineNo", label: "Engine/Motor No", pattern: /Engine\/Motor No\s+([A-Z0-9]+)/i },
-      { key: "fuel", label: "Fuel", pattern: /Fuel\s+([A-Z0-9/]+)/i },
-      { key: "maker", label: "Maker's Name", pattern: /Maker's Name[:\s]*([A-Z0-9\s.&()-]+?)(?=\s+Model Name|\s+Colour|\s+Seating|$)/i },
-      { key: "colour", label: "Colour", pattern: /Colour[:\s]*([A-Z0-9\s/]+?)(?=\s+Seating|\s+Body Type|\s+Unladen|$)/i },
-      { key: "rto", label: "Registration Authority", pattern: /Registration Authority\s+([A-Z0-9\s]+?)(?=\s+Form|\s*$)/i },
-      { key: "address", label: "Address", pattern: /Address\s+([\s\S]+?)(?=\s*Card Issue Date|\s*Regn\. Number)/i }
-    ],
-    buildPdf: async (data, { PDFDocument, StandardFonts, rgb }) => {
-      const doc = await PDFDocument.create();
-      const page = doc.addPage([595.28, 841.89]);
-      const font = await doc.embedFont(StandardFonts.Helvetica);
-      const bold = await doc.embedFont(StandardFonts.HelveticaBold);
-
-      let y = 790;
-      const drawLine = (text, opts = {}) => {
-        page.drawText(String(text || ""), {
-          x: opts.x ?? 48,
-          y,
-          size: opts.size ?? 10.5,
-          font: opts.bold ? bold : font,
-          color: opts.color ?? rgb(0.08, 0.1, 0.14)
-        });
-        if (opts.step) y -= opts.step;
-      };
-
-      drawLine("INDIAN UNION VEHICLE REGISTRATION CERTIFICATE — PRINTABLE", {
-        size: 13.5,
-        bold: true,
-        step: 20
-      });
-      drawLine("Issued by GOVERNMENT OF KERALA | Form 23A Summary", {
-        size: 10,
-        color: rgb(0.35, 0.35, 0.35),
-        step: 26
-      });
-
-      const entries = [
-        ["Regn. Number", data.regnNo],
-        ["Owner Name", data.ownerName],
-        ["Son/Wife/Daughter of", data.swdOf],
-        ["Date of Regn.", data.dateOfRegn],
-        ["Regn. Validity", data.regnValidity],
-        ["Chassis No", data.chassisNo],
-        ["Engine/Motor No", data.engineNo],
-        ["Fuel", data.fuel],
-        ["Maker's Name", data.maker],
-        ["Colour", data.colour],
-        ["Registration Authority", data.rto],
-        ["Address", (data.address || "").replace(/\s+/g, " ").trim()]
-      ];
-
-      for (const [k, v] of entries) {
-        drawLine(`${k}: ${v || "-"}`, { size: 10.5, step: 19 });
+    regions: [
+      {
+        id: "rc_main",
+        label: "Page 1 — Registration Certificate",
+        page: 1,
+        x: 0.03,
+        y: 0.03,
+        w: 0.94,
+        h: 0.94,
+        dest: { x: 36, y: 430, w: 523, h: 375 }
+      },
+      {
+        id: "form_23a",
+        label: "Page 2 — Form 23A Specifications",
+        page: 2,
+        x: 0.03,
+        y: 0.03,
+        w: 0.94,
+        h: 0.94,
+        dest: { x: 36, y: 40, w: 523, h: 370 }
       }
-
-      return doc.save();
-    }
+    ]
   }
 };
 
@@ -164,7 +89,9 @@ const statusBox = document.getElementById("statusBox");
 const fieldsEditor = document.getElementById("fieldsEditor");
 
 let currentConverter = null;
-let extractedData = {};
+let activeRegions = [];
+let renderedPages = new Map(); // pageNum -> HTMLCanvasElement
+let croppedCanvases = new Map(); // regionId -> HTMLCanvasElement
 let latestBlobUrl = null;
 
 function renderLandingCards() {
@@ -187,16 +114,19 @@ function renderLandingCards() {
 
 function openConverter(id) {
   currentConverter = CONVERTERS[id];
-  extractedData = {};
+  activeRegions = currentConverter.regions.map((r) => ({ ...r, dest: { ...r.dest } }));
+  renderedPages.clear();
+  croppedCanvases.clear();
+
   pdfInput.value = "";
   fileNameLabel.textContent = "";
   convertBtn.disabled = true;
   downloadLink.classList.add("hidden");
   statusBox.classList.add("hidden");
-  fieldsEditor.innerHTML = `<p class="muted">Upload a PDF to extract and review fields.</p>`;
+  fieldsEditor.innerHTML = `<p class="muted">Upload a PDF to preview visual crops and fine-tune coordinates.</p>`;
 
   activeBadge.textContent = currentConverter.badge;
-  activeTitle.textContent = `${currentConverter.title} PDF Converter`;
+  activeTitle.textContent = `${currentConverter.title} Visual Cropper`;
   activeDesc.textContent = currentConverter.description;
 
   landingView.classList.add("hidden");
@@ -220,51 +150,143 @@ function setStatus(message, type = "ok") {
   statusBox.className = `status ${type}`;
 }
 
-async function extractTextFromPdf(arrayBuffer) {
+async function renderPdfPagesToCanvases(arrayBuffer, scale = 2.5) {
   const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-  const pagesText = [];
+  const map = new Map();
 
   for (let p = 1; p <= pdf.numPages; p++) {
     const page = await pdf.getPage(p);
-    const content = await page.getTextContent();
-    const strings = content.items.map((item) => item.str).filter(Boolean);
-    pagesText.push(strings.join(" "));
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.floor(viewport.width);
+    canvas.height = Math.floor(viewport.height);
+    const ctx = canvas.getContext("2d");
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    map.set(p, canvas);
   }
-  return pagesText.join("\n");
+  return map;
 }
 
-function parseFields(rawText, fieldDefs) {
-  const normalized = rawText.replace(/\s+/g, " ").trim();
-  const result = {};
+function cropRegionToCanvas(region) {
+  const sourceCanvas = renderedPages.get(region.page);
+  const out = document.createElement("canvas");
 
-  for (const f of fieldDefs) {
-    const match = normalized.match(f.pattern) || rawText.match(f.pattern);
-    result[f.key] = match && match[1] ? match[1].trim() : "";
+  if (!sourceCanvas) {
+    out.width = 300;
+    out.height = 120;
+    const ctx = out.getContext("2d");
+    ctx.fillStyle = "#f3f4f6";
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.fillStyle = "#6b7280";
+    ctx.font = "14px sans-serif";
+    ctx.fillText(`Page ${region.page} not found in PDF`, 16, 60);
+    return out;
   }
-  return result;
+
+  const sx = Math.max(0, Math.min(sourceCanvas.width - 1, Math.floor(region.x * sourceCanvas.width)));
+  const sy = Math.max(0, Math.min(sourceCanvas.height - 1, Math.floor(region.y * sourceCanvas.height)));
+  const sw = Math.max(1, Math.min(sourceCanvas.width - sx, Math.floor(region.w * sourceCanvas.width)));
+  const sh = Math.max(1, Math.min(sourceCanvas.height - sy, Math.floor(region.h * sourceCanvas.height)));
+
+  out.width = sw;
+  out.height = sh;
+  const ctx = out.getContext("2d");
+  ctx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+  return out;
 }
 
-function renderFieldInputs(fieldDefs, values) {
+function renderCropControlsAndPreviews() {
   fieldsEditor.innerHTML = "";
-  for (const f of fieldDefs) {
-    const wrap = document.createElement("div");
-    wrap.className = "field-item";
 
-    const label = document.createElement("label");
-    label.htmlFor = `field_${f.key}`;
-    label.textContent = f.label;
+  for (const region of activeRegions) {
+    const cropped = cropRegionToCanvas(region);
+    croppedCanvases.set(region.id, cropped);
 
-    const input = document.createElement("input");
-    input.id = `field_${f.key}`;
-    input.type = "text";
-    input.value = values[f.key] || "";
-    input.addEventListener("input", () => {
-      extractedData[f.key] = input.value;
-    });
+    const card = document.createElement("div");
+    card.className = "field-item";
+    card.style.border = "1px solid var(--border)";
+    card.style.borderRadius = "8px";
+    card.style.padding = "12px";
+    card.style.background = "#fafbfd";
 
-    wrap.append(label, input);
-    fieldsEditor.appendChild(wrap);
+    const title = document.createElement("div");
+    title.style.fontWeight = "700";
+    title.style.marginBottom = "8px";
+    title.textContent = `${region.label} (Page ${region.page})`;
+
+    const previewImg = document.createElement("img");
+    previewImg.src = cropped.toDataURL("image/png");
+    previewImg.alt = region.label;
+    previewImg.style.width = "100%";
+    previewImg.style.maxHeight = "220px";
+    previewImg.style.objectFit = "contain";
+    previewImg.style.background = "#fff";
+    previewImg.style.border = "1px solid var(--border)";
+    previewImg.style.borderRadius = "6px";
+    previewImg.style.marginBottom = "10px";
+
+    const controls = document.createElement("div");
+    controls.style.display = "grid";
+    controls.style.gridTemplateColumns = "repeat(4, 1fr)";
+    controls.style.gap = "6px";
+
+    const axes = [
+      ["x", "X (0-1)"],
+      ["y", "Y (0-1)"],
+      ["w", "W (0-1)"],
+      ["h", "H (0-1)"]
+    ];
+
+    for (const [key, text] of axes) {
+      const box = document.createElement("div");
+      const lbl = document.createElement("label");
+      lbl.textContent = text;
+      lbl.style.fontSize = "0.7rem";
+
+      const inp = document.createElement("input");
+      inp.type = "number";
+      inp.step = "0.01";
+      inp.min = "0";
+      inp.max = "1";
+      inp.value = region[key];
+      inp.addEventListener("change", () => {
+        const val = parseFloat(inp.value);
+        if (!Number.isNaN(val)) {
+          region[key] = Math.max(0, Math.min(1, val));
+          renderCropControlsAndPreviews();
+        }
+      });
+
+      box.append(lbl, inp);
+      controls.appendChild(box);
+    }
+
+    card.append(title, previewImg, controls);
+    fieldsEditor.appendChild(card);
   }
+}
+
+async function buildVisualPrintablePdf(regions, { PDFDocument }) {
+  const { PDFDocument: PDFLibDoc } = window.PDFLib;
+  const doc = await PDFLibDoc.create();
+  const page = doc.addPage([595.28, 841.89]); // A4 portrait
+
+  for (const region of regions) {
+    const canvas = croppedCanvases.get(region.id) || cropRegionToCanvas(region);
+    const pngDataUrl = canvas.toDataURL("image/png");
+    const base64 = pngDataUrl.split(",")[1];
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const embedded = await doc.embedPng(bytes);
+
+    page.drawImage(embedded, {
+      x: region.dest.x,
+      y: region.dest.y,
+      width: region.dest.w,
+      height: region.dest.h
+    });
+  }
+
+  return doc.save();
 }
 
 async function handleFileSelected(file) {
@@ -276,25 +298,24 @@ async function handleFileSelected(file) {
 
   fileNameLabel.textContent = `Selected: ${file.name}`;
   downloadLink.classList.add("hidden");
-  setStatus("Reading PDF text...", "ok");
+  setStatus("Rendering PDF pages for visual cropping...", "ok");
 
   try {
     const buffer = await file.arrayBuffer();
-    const text = await extractTextFromPdf(buffer);
-    extractedData = parseFields(text, currentConverter.fields);
-    renderFieldInputs(currentConverter.fields, extractedData);
+    renderedPages = await renderPdfPagesToCanvases(buffer, 2.5);
+    renderCropControlsAndPreviews();
     convertBtn.disabled = false;
-    setStatus("Fields extracted. Review or edit values if needed, then generate the printable PDF.", "ok");
+    setStatus("Visual crops ready. Adjust X/Y/W/H if needed and click Generate Printable PDF.", "ok");
   } catch (err) {
     convertBtn.disabled = true;
-    setStatus(`Could not read PDF: ${err.message}`, "err");
+    setStatus(`Could not render PDF: ${err.message}`, "err");
   }
 }
 
 convertBtn.addEventListener("click", async () => {
   if (!currentConverter) return;
   try {
-    const pdfBytes = await currentConverter.buildPdf(extractedData, window.PDFLib);
+    const pdfBytes = await buildVisualPrintablePdf(activeRegions, window.PDFLib);
     if (latestBlobUrl) URL.revokeObjectURL(latestBlobUrl);
     const blob = new Blob([pdfBytes], { type: "application/pdf" });
     latestBlobUrl = URL.createObjectURL(blob);
