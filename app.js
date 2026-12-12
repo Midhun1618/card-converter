@@ -1,41 +1,43 @@
-pdfjsLib.GlobalWorkerOptions.workerSrc =
-  "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-
 /**
- * Visual crop layout definitions.
- * Coordinates are normalized (0..1) relative to page width & height:
- *   { page: 1, x: 0.05, y: 0.05, w: 0.9, h: 0.4 }
- * Adjust these ratios while viewing the live cropped canvas preview to match
- * your exact NORKA and RC templates.
+ * Card Converter — NORKA & RC
+ *
+ * Pure crop + layout. No text extraction, no re-drawing.
+ * The original PDF content is embedded as vectors (pdf-lib embedPage),
+ * clipped to the card area, and placed at fixed positions on the output page.
+ *
+ * All numbers below are in PDF points (1/72 inch), measured from your
+ * INPUT_* and OUTPUT_* sample files.
+ *   src  = card area in the INPUT page, measured from the TOP-LEFT of that page
+ *   dest = where it goes on the OUTPUT page, measured from the TOP-LEFT
+ *   rotate = 0 (none), 90 (clockwise) or -90 (counter-clockwise)
+ *   border = optional thin black outline box (also top-left based)
  */
+
 const CONVERTERS = {
   norka: {
     id: "norka",
     badge: "ID Card",
     title: "NORKA",
-    description: "Visually crops NORKA card regions and arranges them onto a printable sheet.",
+    description: "Crops the front and back NORKA Returnee ID cards and lays them side by side (rotated 90°).",
     outputFileName: "OUTPUT_NORKA.pdf",
-    enabledOnLanding: true,
-    regions: [
+    expectedPages: 1,
+    out: { w: 595.28, h: 765.72 },
+    placements: [
+      // BACK card (right-hand card on the input) -> LEFT on the output, rotated counter-clockwise
       {
-        id: "front_card",
-        label: "Front Card / ID Section",
-        page: 1,
-        x: 0.04,
-        y: 0.04,
-        w: 0.92,
-        h: 0.44,
-        dest: { x: 42, y: 445, w: 511, h: 350 }
+        srcPage: 0,
+        src: { x: 354.3, y: 378.1, w: 155.9, h: 248.4 },
+        dest: { x: 42.6, y: 9.9, w: 248.3, h: 155.8 },
+        rotate: -90,
+        border: { x: 42.52, y: 9.85, w: 248.03, h: 155.84, width: 0.85 }
       },
+      // FRONT card (left-hand card on the input) -> RIGHT on the output, rotated clockwise
       {
-        id: "back_details",
-        label: "Back Card / Address & QR Section",
-        page: 1,
-        x: 0.04,
-        y: 0.50,
-        w: 0.92,
-        h: 0.46,
-        dest: { x: 42, y: 55, w: 511, h: 365 }
+        srcPage: 0,
+        src: { x: 85.0, y: 378.1, w: 155.9, h: 248.4 },
+        dest: { x: 304.6, y: 9.7, w: 248.2, h: 155.8 },
+        rotate: 90,
+        border: { x: 304.72, y: 9.76, w: 248.03, h: 156.01, width: 0.85 }
       }
     ]
   },
@@ -44,309 +46,259 @@ const CONVERTERS = {
     id: "rc",
     badge: "Vehicle RC",
     title: "RC",
-    description: "Visually crops RC & Form 23A sections and arranges them onto one printable page.",
+    description: "Crops the RC front (page 1) and Form 23A back (page 2) and lays them side by side.",
     outputFileName: "OUTPUT_RC.pdf",
-    enabledOnLanding: true,
-    regions: [
+    expectedPages: 2,
+    out: { w: 597.01, h: 770.91 },
+    placements: [
+      // FRONT (input page 1) -> LEFT
       {
-        id: "rc_main",
-        label: "Page 1 — Registration Certificate",
-        page: 1,
-        x: 0.03,
-        y: 0.03,
-        w: 0.94,
-        h: 0.94,
-        dest: { x: 36, y: 430, w: 523, h: 375 }
+        srcPage: 0,
+        src: { x: 0, y: 0, w: 253.3, h: 158.5 },
+        dest: { x: 42.5, y: 15.3, w: 247.8, h: 155.0 },
+        rotate: 0,
+        border: { x: 42.52, y: 15.32, w: 248.03, h: 155.27, width: 0.85 }
       },
+      // BACK / Form 23A (input page 2) -> RIGHT
       {
-        id: "form_23a",
-        label: "Page 2 — Form 23A Specifications",
-        page: 2,
-        x: 0.03,
-        y: 0.03,
-        w: 0.94,
-        h: 0.94,
-        dest: { x: 36, y: 40, w: 523, h: 370 }
+        srcPage: 1,
+        src: { x: 0, y: 0, w: 253.3, h: 158.5 },
+        dest: { x: 304.7, y: 15.3, w: 247.8, h: 155.0 },
+        rotate: 0,
+        border: { x: 304.72, y: 15.32, w: 248.03, h: 155.27, width: 0.85 }
       }
     ]
   }
 };
 
-const landingView = document.getElementById("landingView");
-const workspaceView = document.getElementById("workspaceView");
-const converterGrid = document.getElementById("converterGrid");
-const backBtn = document.getElementById("backBtn");
-const activeBadge = document.getElementById("activeBadge");
-const activeTitle = document.getElementById("activeTitle");
-const activeDesc = document.getElementById("activeDesc");
-const dropzone = document.getElementById("dropzone");
-const pdfInput = document.getElementById("pdfInput");
-const browseBtn = document.getElementById("browseBtn");
-const fileNameLabel = document.getElementById("fileNameLabel");
-const convertBtn = document.getElementById("convertBtn");
-const downloadLink = document.getElementById("downloadLink");
-const statusBox = document.getElementById("statusBox");
-const fieldsEditor = document.getElementById("fieldsEditor");
+/**
+ * Core: takes the raw input PDF bytes, returns the output PDF bytes.
+ */
+async function buildOutputPdf(converter, inputBytes) {
+  const { PDFDocument, degrees, rgb } = globalThis.PDFLib;
 
-let currentConverter = null;
-let activeRegions = [];
-let renderedPages = new Map(); // pageNum -> HTMLCanvasElement
-let croppedCanvases = new Map(); // regionId -> HTMLCanvasElement
-let latestBlobUrl = null;
+  const srcDoc = await PDFDocument.load(inputBytes);
+  const srcPages = srcDoc.getPages();
 
-function renderLandingCards() {
-  converterGrid.innerHTML = "";
-  const activeConverters = Object.values(CONVERTERS).filter((c) => c.enabledOnLanding);
-
-  for (const item of activeConverters) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "card-option";
-    btn.innerHTML = `
-      <span class="badge">${item.badge}</span>
-      <h2>${item.title}</h2>
-      <p>${item.description}</p>
-    `;
-    btn.addEventListener("click", () => openConverter(item.id));
-    converterGrid.appendChild(btn);
-  }
-}
-
-function openConverter(id) {
-  currentConverter = CONVERTERS[id];
-  activeRegions = currentConverter.regions.map((r) => ({ ...r, dest: { ...r.dest } }));
-  renderedPages.clear();
-  croppedCanvases.clear();
-
-  pdfInput.value = "";
-  fileNameLabel.textContent = "";
-  convertBtn.disabled = true;
-  downloadLink.classList.add("hidden");
-  statusBox.classList.add("hidden");
-  fieldsEditor.innerHTML = `<p class="muted">Upload a PDF to preview visual crops and fine-tune coordinates.</p>`;
-
-  activeBadge.textContent = currentConverter.badge;
-  activeTitle.textContent = `${currentConverter.title} Visual Cropper`;
-  activeDesc.textContent = currentConverter.description;
-
-  landingView.classList.add("hidden");
-  workspaceView.classList.remove("hidden");
-  backBtn.classList.remove("hidden");
-}
-
-function showLanding() {
-  currentConverter = null;
-  if (latestBlobUrl) {
-    URL.revokeObjectURL(latestBlobUrl);
-    latestBlobUrl = null;
-  }
-  workspaceView.classList.add("hidden");
-  backBtn.classList.add("hidden");
-  landingView.classList.remove("hidden");
-}
-
-function setStatus(message, type = "ok") {
-  statusBox.textContent = message;
-  statusBox.className = `status ${type}`;
-}
-
-async function renderPdfPagesToCanvases(arrayBuffer, scale = 2.5) {
-  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-  const map = new Map();
-
-  for (let p = 1; p <= pdf.numPages; p++) {
-    const page = await pdf.getPage(p);
-    const viewport = page.getViewport({ scale });
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.floor(viewport.width);
-    canvas.height = Math.floor(viewport.height);
-    const ctx = canvas.getContext("2d");
-    await page.render({ canvasContext: ctx, viewport }).promise;
-    map.set(p, canvas);
-  }
-  return map;
-}
-
-function cropRegionToCanvas(region) {
-  const sourceCanvas = renderedPages.get(region.page);
-  const out = document.createElement("canvas");
-
-  if (!sourceCanvas) {
-    out.width = 300;
-    out.height = 120;
-    const ctx = out.getContext("2d");
-    ctx.fillStyle = "#f3f4f6";
-    ctx.fillRect(0, 0, out.width, out.height);
-    ctx.fillStyle = "#6b7280";
-    ctx.font = "14px sans-serif";
-    ctx.fillText(`Page ${region.page} not found in PDF`, 16, 60);
-    return out;
+  if (srcPages.length < converter.expectedPages) {
+    throw new Error(
+      `This ${converter.title} converter needs a PDF with ${converter.expectedPages} page(s), ` +
+      `but the uploaded file has ${srcPages.length}. Did you pick the right converter?`
+    );
   }
 
-  const sx = Math.max(0, Math.min(sourceCanvas.width - 1, Math.floor(region.x * sourceCanvas.width)));
-  const sy = Math.max(0, Math.min(sourceCanvas.height - 1, Math.floor(region.y * sourceCanvas.height)));
-  const sw = Math.max(1, Math.min(sourceCanvas.width - sx, Math.floor(region.w * sourceCanvas.width)));
-  const sh = Math.max(1, Math.min(sourceCanvas.height - sy, Math.floor(region.h * sourceCanvas.height)));
+  const outDoc = await PDFDocument.create();
+  const outPage = outDoc.addPage([converter.out.w, converter.out.h]);
 
-  out.width = sw;
-  out.height = sh;
-  const ctx = out.getContext("2d");
-  ctx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
-  return out;
-}
+  for (const p of converter.placements) {
+    const srcPage = srcPages[p.srcPage];
+    const { height: srcH } = srcPage.getSize();
 
-function renderCropControlsAndPreviews() {
-  fieldsEditor.innerHTML = "";
+    // top-left based box  ->  PDF bottom-left based bounding box
+    const embedded = await outDoc.embedPage(srcPage, {
+      left: p.src.x,
+      right: p.src.x + p.src.w,
+      top: srcH - p.src.y,
+      bottom: srcH - (p.src.y + p.src.h)
+    });
 
-  for (const region of activeRegions) {
-    const cropped = cropRegionToCanvas(region);
-    croppedCanvases.set(region.id, cropped);
+    // destination box, converted to bottom-left origin
+    const boxX = p.dest.x;
+    const boxBottom = converter.out.h - p.dest.y - p.dest.h;
 
-    const card = document.createElement("div");
-    card.className = "field-item";
-    card.style.border = "1px solid var(--border)";
-    card.style.borderRadius = "8px";
-    card.style.padding = "12px";
-    card.style.background = "#fafbfd";
-
-    const title = document.createElement("div");
-    title.style.fontWeight = "700";
-    title.style.marginBottom = "8px";
-    title.textContent = `${region.label} (Page ${region.page})`;
-
-    const previewImg = document.createElement("img");
-    previewImg.src = cropped.toDataURL("image/png");
-    previewImg.alt = region.label;
-    previewImg.style.width = "100%";
-    previewImg.style.maxHeight = "220px";
-    previewImg.style.objectFit = "contain";
-    previewImg.style.background = "#fff";
-    previewImg.style.border = "1px solid var(--border)";
-    previewImg.style.borderRadius = "6px";
-    previewImg.style.marginBottom = "10px";
-
-    const controls = document.createElement("div");
-    controls.style.display = "grid";
-    controls.style.gridTemplateColumns = "repeat(4, 1fr)";
-    controls.style.gap = "6px";
-
-    const axes = [
-      ["x", "X (0-1)"],
-      ["y", "Y (0-1)"],
-      ["w", "W (0-1)"],
-      ["h", "H (0-1)"]
-    ];
-
-    for (const [key, text] of axes) {
-      const box = document.createElement("div");
-      const lbl = document.createElement("label");
-      lbl.textContent = text;
-      lbl.style.fontSize = "0.7rem";
-
-      const inp = document.createElement("input");
-      inp.type = "number";
-      inp.step = "0.01";
-      inp.min = "0";
-      inp.max = "1";
-      inp.value = region[key];
-      inp.addEventListener("change", () => {
-        const val = parseFloat(inp.value);
-        if (!Number.isNaN(val)) {
-          region[key] = Math.max(0, Math.min(1, val));
-          renderCropControlsAndPreviews();
-        }
+    if (p.rotate === 90) {
+      // Clockwise: card top -> box right. Card width maps to box height,
+      // card height maps to box width. Anchor = box top-left corner.
+      outPage.drawPage(embedded, {
+        x: boxX,
+        y: boxBottom + p.dest.h,
+        width: p.dest.h,
+        height: p.dest.w,
+        rotate: degrees(-90)
       });
-
-      box.append(lbl, inp);
-      controls.appendChild(box);
+    } else if (p.rotate === -90) {
+      // Counter-clockwise: card top -> box left. Anchor = box bottom-right corner.
+      outPage.drawPage(embedded, {
+        x: boxX + p.dest.w,
+        y: boxBottom,
+        width: p.dest.h,
+        height: p.dest.w,
+        rotate: degrees(90)
+      });
+    } else {
+      outPage.drawPage(embedded, {
+        x: boxX,
+        y: boxBottom,
+        width: p.dest.w,
+        height: p.dest.h
+      });
     }
 
-    card.append(title, previewImg, controls);
-    fieldsEditor.appendChild(card);
+    if (p.border) {
+      outPage.drawRectangle({
+        x: p.border.x,
+        y: converter.out.h - p.border.y - p.border.h,
+        width: p.border.w,
+        height: p.border.h,
+        borderColor: rgb(0, 0, 0),
+        borderWidth: p.border.width
+      });
+    }
   }
+
+  return outDoc.save();
 }
 
-async function buildVisualPrintablePdf(regions, { PDFDocument }) {
-  const { PDFDocument: PDFLibDoc } = window.PDFLib;
-  const doc = await PDFLibDoc.create();
-  const page = doc.addPage([595.28, 841.89]); // A4 portrait
+/* ------------------------------------------------------------------ */
+/* UI (browser only)                                                  */
+/* ------------------------------------------------------------------ */
+if (typeof document !== "undefined") {
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 
-  for (const region of regions) {
-    const canvas = croppedCanvases.get(region.id) || cropRegionToCanvas(region);
-    const pngDataUrl = canvas.toDataURL("image/png");
-    const base64 = pngDataUrl.split(",")[1];
-    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-    const embedded = await doc.embedPng(bytes);
+  const landingView = document.getElementById("landingView");
+  const workspaceView = document.getElementById("workspaceView");
+  const converterGrid = document.getElementById("converterGrid");
+  const backBtn = document.getElementById("backBtn");
+  const activeBadge = document.getElementById("activeBadge");
+  const activeTitle = document.getElementById("activeTitle");
+  const activeDesc = document.getElementById("activeDesc");
+  const dropzone = document.getElementById("dropzone");
+  const pdfInput = document.getElementById("pdfInput");
+  const browseBtn = document.getElementById("browseBtn");
+  const fileNameLabel = document.getElementById("fileNameLabel");
+  const convertBtn = document.getElementById("convertBtn");
+  const downloadLink = document.getElementById("downloadLink");
+  const statusBox = document.getElementById("statusBox");
+  const previewCanvas = document.getElementById("previewCanvas");
+  const previewPanel = document.getElementById("previewPanel");
 
-    page.drawImage(embedded, {
-      x: region.dest.x,
-      y: region.dest.y,
-      width: region.dest.w,
-      height: region.dest.h
-    });
+  let currentConverter = null;
+  let inputBytes = null;
+  let latestBlobUrl = null;
+
+  function setStatus(message, type = "ok") {
+    statusBox.textContent = message;
+    statusBox.className = `status ${type}`;
   }
 
-  return doc.save();
-}
-
-async function handleFileSelected(file) {
-  if (!file) return;
-  if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
-    setStatus("Please select a valid PDF file.", "err");
-    return;
-  }
-
-  fileNameLabel.textContent = `Selected: ${file.name}`;
-  downloadLink.classList.add("hidden");
-  setStatus("Rendering PDF pages for visual cropping...", "ok");
-
-  try {
-    const buffer = await file.arrayBuffer();
-    renderedPages = await renderPdfPagesToCanvases(buffer, 2.5);
-    renderCropControlsAndPreviews();
-    convertBtn.disabled = false;
-    setStatus("Visual crops ready. Adjust X/Y/W/H if needed and click Generate Printable PDF.", "ok");
-  } catch (err) {
+  function resetWorkspace() {
+    inputBytes = null;
+    pdfInput.value = "";
+    fileNameLabel.textContent = "";
     convertBtn.disabled = true;
-    setStatus(`Could not render PDF: ${err.message}`, "err");
+    downloadLink.classList.add("hidden");
+    statusBox.classList.add("hidden");
+    previewPanel.classList.add("hidden");
+    if (latestBlobUrl) {
+      URL.revokeObjectURL(latestBlobUrl);
+      latestBlobUrl = null;
+    }
   }
+
+  function renderLandingCards() {
+    converterGrid.innerHTML = "";
+    for (const item of Object.values(CONVERTERS)) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "card-option";
+      btn.innerHTML = `
+        <span class="badge">${item.badge}</span>
+        <h2>${item.title}</h2>
+        <p>${item.description}</p>
+      `;
+      btn.addEventListener("click", () => openConverter(item.id));
+      converterGrid.appendChild(btn);
+    }
+  }
+
+  function openConverter(id) {
+    currentConverter = CONVERTERS[id];
+    resetWorkspace();
+
+    activeBadge.textContent = currentConverter.badge;
+    activeTitle.textContent = `${currentConverter.title} Converter`;
+    activeDesc.textContent = currentConverter.description;
+
+    landingView.classList.add("hidden");
+    workspaceView.classList.remove("hidden");
+    backBtn.classList.remove("hidden");
+  }
+
+  function showLanding() {
+    currentConverter = null;
+    resetWorkspace();
+    workspaceView.classList.add("hidden");
+    backBtn.classList.add("hidden");
+    landingView.classList.remove("hidden");
+  }
+
+  async function renderPreview(pdfBytes) {
+    const pdf = await pdfjsLib.getDocument({ data: pdfBytes.slice() }).promise;
+    const page = await pdf.getPage(1);
+    const viewport = page.getViewport({ scale: 1.5 });
+    previewCanvas.width = Math.floor(viewport.width);
+    previewCanvas.height = Math.floor(viewport.height);
+    const ctx = previewCanvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, previewCanvas.width, previewCanvas.height);
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    previewPanel.classList.remove("hidden");
+  }
+
+  async function convert() {
+    if (!currentConverter || !inputBytes) return;
+    convertBtn.disabled = true;
+    setStatus("Converting...", "ok");
+    try {
+      const outBytes = await buildOutputPdf(currentConverter, inputBytes);
+
+      if (latestBlobUrl) URL.revokeObjectURL(latestBlobUrl);
+      latestBlobUrl = URL.createObjectURL(new Blob([outBytes], { type: "application/pdf" }));
+      downloadLink.href = latestBlobUrl;
+      downloadLink.download = currentConverter.outputFileName;
+      downloadLink.classList.remove("hidden");
+
+      await renderPreview(outBytes);
+      setStatus(`Done. Download ${currentConverter.outputFileName}.`, "ok");
+    } catch (err) {
+      console.error(err);
+      downloadLink.classList.add("hidden");
+      setStatus(`Error: ${err.message}`, "err");
+    } finally {
+      convertBtn.disabled = false;
+    }
+  }
+
+  async function handleFileSelected(file) {
+    if (!file) return;
+    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      setStatus("Please select a valid PDF file.", "err");
+      return;
+    }
+    fileNameLabel.textContent = `Selected: ${file.name}`;
+    downloadLink.classList.add("hidden");
+    previewPanel.classList.add("hidden");
+    inputBytes = new Uint8Array(await file.arrayBuffer());
+    convertBtn.disabled = false;
+    setStatus("File loaded. Click Generate Printable PDF.", "ok");
+  }
+
+  convertBtn.addEventListener("click", convert);
+  browseBtn.addEventListener("click", () => pdfInput.click());
+  pdfInput.addEventListener("change", (e) => handleFileSelected(e.target.files[0]));
+
+  dropzone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    dropzone.classList.add("dragover");
+  });
+  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+  dropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropzone.classList.remove("dragover");
+    handleFileSelected(e.dataTransfer.files[0]);
+  });
+
+  backBtn.addEventListener("click", showLanding);
+  renderLandingCards();
 }
-
-convertBtn.addEventListener("click", async () => {
-  if (!currentConverter) return;
-  try {
-    const pdfBytes = await buildVisualPrintablePdf(activeRegions, window.PDFLib);
-    if (latestBlobUrl) URL.revokeObjectURL(latestBlobUrl);
-    const blob = new Blob([pdfBytes], { type: "application/pdf" });
-    latestBlobUrl = URL.createObjectURL(blob);
-
-    downloadLink.href = latestBlobUrl;
-    downloadLink.download = currentConverter.outputFileName;
-    downloadLink.classList.remove("hidden");
-    setStatus(`Printable PDF ready (${currentConverter.outputFileName}).`, "ok");
-  } catch (err) {
-    setStatus(`Error generating PDF: ${err.message}`, "err");
-  }
-});
-
-browseBtn.addEventListener("click", () => pdfInput.click());
-pdfInput.addEventListener("change", (e) => handleFileSelected(e.target.files[0]));
-
-dropzone.addEventListener("dragover", (e) => {
-  e.preventDefault();
-  dropzone.classList.add("dragover");
-});
-
-dropzone.addEventListener("dragleave", () => {
-  dropzone.classList.remove("dragover");
-});
-
-dropzone.addEventListener("drop", (e) => {
-  e.preventDefault();
-  dropzone.classList.remove("dragover");
-  const file = e.dataTransfer.files[0];
-  handleFileSelected(file);
-});
-
-backBtn.addEventListener("click", showLanding);
-renderLandingCards();
